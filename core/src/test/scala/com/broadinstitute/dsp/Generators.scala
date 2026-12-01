@@ -2,7 +2,6 @@ package com.broadinstitute.dsp
 
 import cats.data.NonEmptyList
 import org.broadinstitute.dsde.workbench.azure.Generators.genAzureCloudContext
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterName
 import org.broadinstitute.dsde.workbench.google2.Generators._
 import org.scalacheck.{Arbitrary, Gen}
 
@@ -46,19 +45,6 @@ object Generators {
     bucketName <- genGcsBucketName
   } yield InitBucketToRemove(project, Some(InitBucketName(bucketName.value)))
 
-  val genKubernetesCluster: Gen[KubernetesCluster] = for {
-    id <- Gen.chooseNum(0, 100)
-    name <- Gen.uuid.map(x => KubernetesClusterName(x.toString))
-    cloudService <- genCloudService
-    project <- genGoogleProject
-    azureCloudContext <- genAzureCloudContext
-    location <- genLocation
-  } yield cloudService match {
-    case CloudService.Gce      => KubernetesCluster(id, name, CloudContext.Gcp(project), location)
-    case CloudService.Dataproc => KubernetesCluster(id, name, CloudContext.Gcp(project), location)
-    case CloudService.AzureVM  => KubernetesCluster(id, name, CloudContext.Azure(azureCloudContext), location)
-  }
-
   val genRuntimeWithWorkers: Gen[RuntimeWithWorkers] = for {
     runtime <- genDataprocRuntime
     num1 <- Gen.chooseNum(1, 100)
@@ -70,6 +56,5 @@ object Generators {
   implicit val arbCloudService: Arbitrary[CloudService] = Arbitrary(genCloudService)
   implicit val arbDisk: Arbitrary[Disk] = Arbitrary(genDisk)
   implicit val arbInitBucket: Arbitrary[InitBucketToRemove] = Arbitrary(genInitBucket)
-  implicit val arbKubernetesCluster: Arbitrary[KubernetesCluster] = Arbitrary(genKubernetesCluster)
   implicit val arbRuntimeWithWorkers: Arbitrary[RuntimeWithWorkers] = Arbitrary(genRuntimeWithWorkers)
 }

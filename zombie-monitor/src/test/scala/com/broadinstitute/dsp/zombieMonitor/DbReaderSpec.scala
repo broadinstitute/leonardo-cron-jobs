@@ -23,6 +23,7 @@ import java.util.{Calendar, GregorianCalendar}
 final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOChecker {
   implicit val databaseConfig: DatabaseConfig = ConfigSpec.config.database
   implicit val transactor: Transactor[IO] = yoloTransactor
+  val project1: CloudContext = CloudContext.Gcp(GoogleProject("project1"))
 
   it should "build activeDisksQuery properly" taggedAs DbTest in {
     check(DbReader.activeDisksQuery)
@@ -111,19 +112,15 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
   }
 
   it should "return only running Galaxy apps that have a cloud context" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster)
-          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          runningId <- insertApp(nodepoolId, "running", diskId)
-          _ <- setAppCloudContext(runningId, "GCP", "project1")
-          deletedId <- insertApp(nodepoolId, "deleted", diskId, status = "DELETED")
-          _ <- setAppCloudContext(deletedId, "GCP", "project1")
+          runningId <- insertApp("running", diskId, Some(project1))
+          _ <- insertApp("deleted", diskId, Some(project1), status = "DELETED")
           // Created by a Leo version that does not write the cloud context yet.
-          _ <- insertApp(nodepoolId, "no-context", diskId)
+          _ <- insertApp("no-context", diskId, None)
           apps <- dbReader.getGceGalaxyAppsToDeleteCandidate.compile.toList
         } yield apps shouldBe List(GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone))
       }
@@ -132,14 +129,12 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
   }
 
   it should "mark a Galaxy app deleted, detach its disk and close its usage record" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster)
-          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          appId <- insertApp(nodepoolId, "app1", diskId)
+          appId <- insertApp("app1", diskId, Some(project1))
           _ <- insertAppUsage(appId)
           _ <- dbReader.markGalaxyAppDeleted(appId)
           status <- getAppStatus(appId)

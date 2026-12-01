@@ -3,8 +3,7 @@ package com.broadinstitute.dsp
 import ca.mrvisser.sealerate
 import io.circe.Encoder
 import org.broadinstitute.dsde.workbench.azure.AzureCloudContext
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterName
-import org.broadinstitute.dsde.workbench.google2.{DiskName, Location, ZoneName}
+import org.broadinstitute.dsde.workbench.google2.{DiskName, ZoneName}
 import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
 
 sealed abstract class CloudService extends Product with Serializable {
@@ -43,14 +42,6 @@ object InitBucketName {
 
 final case class InitBucketToRemove(googleProject: GoogleProject, bucket: Option[InitBucketName]) {
   override def toString: String = s"${googleProject.value},${bucket.getOrElse("null")}"
-}
-
-final case class KubernetesCluster(id: Long,
-                                   clusterName: KubernetesClusterName,
-                                   cloudContext: CloudContext,
-                                   location: Location
-) {
-  override def toString: String = s"${cloudContext.asStringWithProvider}/${clusterName}"
 }
 
 // A running Galaxy app whose GCE VM the zombie monitor checks. The VM name is always
