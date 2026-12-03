@@ -3,11 +3,13 @@ package zombieMonitor
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import cats.syntax.all._
 import com.broadinstitute.dsp.DbTestHelper._
 import com.broadinstitute.dsp.Generators._
 import doobie.Transactor
 import doobie.scalatest.IOChecker
 import org.broadinstitute.dsde.workbench.google2.DiskName
+import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.scalatest.flatspec.AnyFlatSpec
 
 import java.util.{Calendar, GregorianCalendar}
@@ -27,8 +29,8 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
     check(DbReader.activeDisksQuery)
   }
 
-  it should "build gceGalaxyClustersQuery properly" taggedAs DbTest in {
-    check(DbReader.gceGalaxyClustersQuery)
+  it should "build gceGalaxyAppsQuery properly" taggedAs DbTest in {
+    check(DbReader.gceGalaxyAppsQuery)
   }
 
   it should "build activeRuntime properly" taggedAs DbTest in {
@@ -109,7 +111,37 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
     }
   }
 
-  it should "update k8s cluster and unlink PD properly" taggedAs DbTest in {
+  it should "return Galaxy apps that have a cloud context and are not deleted, in error or being created" taggedAs DbTest in {
+    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+      val res = isolatedDbTest.use { _ =>
+        val dbReader = DbReader.impl(transactor)
+        def insertGcpApp(nodepoolId: Long, diskId: Long, status: String): IO[Long] =
+          for {
+            id <- insertApp(nodepoolId, status.toLowerCase, diskId, status = status)
+            _ <- setAppCloudContext(id, "GCP", "project1")
+          } yield id
+        for {
+          diskId <- insertDisk(disk)
+          clusterId <- insertK8sCluster(cluster)
+          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
+          runningId <- insertGcpApp(nodepoolId, diskId, "RUNNING")
+          startingId <- insertGcpApp(nodepoolId, diskId, "STARTING")
+          stoppedId <- insertGcpApp(nodepoolId, diskId, "STOPPED")
+          _ <- List("DELETED", "ERROR", "PRECREATING", "PROVISIONING").traverse(insertGcpApp(nodepoolId, diskId, _))
+          // Created by a Leo version that does not write the cloud context yet.
+          _ <- insertApp(nodepoolId, "no-context", diskId)
+          apps <- dbReader.getGceGalaxyAppsToDeleteCandidate.compile.toList
+        } yield apps should contain theSameElementsAs List(
+          GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(startingId, "starting", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(stoppedId, "stopped", GoogleProject("project1"), disk.zone)
+        )
+      }
+      res.unsafeRunSync()
+    }
+  }
+
+  it should "mark a Galaxy app deleted, detach its disk and close its usage record" taggedAs DbTest in {
     forAll { (cluster: KubernetesCluster, disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
@@ -119,48 +151,15 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
           nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
           appId <- insertApp(nodepoolId, "app1", diskId)
           _ <- insertAppUsage(appId)
-          _ <- dbReader.markK8sClusterDeleted(clusterId)
-          status <- getK8sClusterStatus(clusterId)
-          pdId <- getPdIdFromK8sCluster(appId)
+          _ <- dbReader.markGalaxyAppDeleted(appId)
+          status <- getAppStatus(appId)
+          appDiskId <- getAppDiskId(appId)
           appUsageStopTime <- getAppUsageStopTime(appId)
           appDateAccessedTime <- getAppDateAccessed(appId)
         } yield {
           status shouldBe "DELETED"
-          pdId shouldBe None
+          appDiskId shouldBe None
           appUsageStopTime shouldBe appDateAccessedTime
-        }
-      }
-      res.unsafeRunSync()
-    }
-  }
-
-  it should "update k8s cluster when there's no nodepool or app row" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster) =>
-      val res = isolatedDbTest.use { _ =>
-        val dbReader = DbReader.impl(transactor)
-        for {
-          clusterId <- insertK8sCluster(cluster)
-          _ <- dbReader.markK8sClusterDeleted(clusterId)
-          status <- getK8sClusterStatus(clusterId)
-        } yield status shouldBe "DELETED"
-      }
-      res.unsafeRunSync()
-    }
-  }
-
-  it should "update k8s cluster and nodepool when there's no App record" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster) =>
-      val res = isolatedDbTest.use { _ =>
-        val dbReader = DbReader.impl(transactor)
-        for {
-          clusterId <- insertK8sCluster(cluster)
-          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          _ <- dbReader.markK8sClusterDeleted(clusterId)
-          status <- getK8sClusterStatus(clusterId)
-          nodepoolStatus <- getNodepoolStatus(nodepoolId)
-        } yield {
-          status shouldBe "DELETED"
-          nodepoolStatus shouldBe "DELETED"
         }
       }
       res.unsafeRunSync()
