@@ -3,6 +3,7 @@ package zombieMonitor
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import cats.syntax.all._
 import com.broadinstitute.dsp.DbTestHelper._
 import com.broadinstitute.dsp.Generators._
 import doobie.Transactor
@@ -110,22 +111,31 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
     }
   }
 
-  it should "return only running Galaxy apps that have a cloud context" taggedAs DbTest in {
+  it should "return Galaxy apps that have a cloud context and are not deleted, in error or being created" taggedAs DbTest in {
     forAll { (cluster: KubernetesCluster, disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
+        def insertGcpApp(nodepoolId: Long, diskId: Long, status: String): IO[Long] =
+          for {
+            id <- insertApp(nodepoolId, status.toLowerCase, diskId, status = status)
+            _ <- setAppCloudContext(id, "GCP", "project1")
+          } yield id
         for {
           diskId <- insertDisk(disk)
           clusterId <- insertK8sCluster(cluster)
           nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          runningId <- insertApp(nodepoolId, "running", diskId)
-          _ <- setAppCloudContext(runningId, "GCP", "project1")
-          deletedId <- insertApp(nodepoolId, "deleted", diskId, status = "DELETED")
-          _ <- setAppCloudContext(deletedId, "GCP", "project1")
+          runningId <- insertGcpApp(nodepoolId, diskId, "RUNNING")
+          startingId <- insertGcpApp(nodepoolId, diskId, "STARTING")
+          stoppedId <- insertGcpApp(nodepoolId, diskId, "STOPPED")
+          _ <- List("DELETED", "ERROR", "PRECREATING", "PROVISIONING").traverse(insertGcpApp(nodepoolId, diskId, _))
           // Created by a Leo version that does not write the cloud context yet.
           _ <- insertApp(nodepoolId, "no-context", diskId)
           apps <- dbReader.getGceGalaxyAppsToDeleteCandidate.compile.toList
-        } yield apps shouldBe List(GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone))
+        } yield apps should contain theSameElementsAs List(
+          GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(startingId, "starting", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(stoppedId, "stopped", GoogleProject("project1"), disk.zone)
+        )
       }
       res.unsafeRunSync()
     }

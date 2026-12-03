@@ -37,14 +37,15 @@ object DbReader {
             WHERE c1.status!="Deleted" AND c1.status!="Error" AND c1.createdDate < now() - INTERVAL 1 HOUR
         """.query[Runtime]
 
-  // Running Galaxy apps, so GceGalaxyAppChecker can verify their GCE VM still exists. The VM name is
-  // galaxy-{appName}; the zone comes from the app's data disk.
+  // Galaxy apps in any non-terminal status, so GceGalaxyAppChecker can verify their GCE VM still exists.
+  // Apps in a creation status (PRECREATING, PROVISIONING) are skipped because their VM may not exist yet.
+  // The VM name is galaxy-{appName}; the zone comes from the app's data disk.
   val gceGalaxyAppsQuery =
     sql"""select a.id, a.appName, a.cloudContext, pd.zone
           from APP a
           JOIN PERSISTENT_DISK pd ON a.diskId = pd.id
           where a.appType = 'GALAXY'
-          AND a.status = 'RUNNING'
+          AND a.status NOT IN ('DELETED', 'ERROR', 'PRECREATING', 'PROVISIONING')
           AND a.cloudProvider = 'GCP'
           AND a.cloudContext IS NOT NULL
         """.query[GceGalaxyApp]
