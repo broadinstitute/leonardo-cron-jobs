@@ -3,6 +3,7 @@ package zombieMonitor
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import cats.syntax.all._
 import com.broadinstitute.dsp.DbTestHelper._
 import com.broadinstitute.dsp.Generators._
 import doobie.Transactor
@@ -111,18 +112,26 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
     }
   }
 
-  it should "return only running Galaxy apps that have a cloud context" taggedAs DbTest in {
+  it should "return Galaxy apps that have a cloud context and are not deleted, in error or being created" taggedAs DbTest in {
     forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
+        def insertGcpApp(diskId: Long, status: String): IO[Long] =
+          insertApp(status.toLowerCase, diskId, Some(project1), status = status)
         for {
           diskId <- insertDisk(disk)
-          runningId <- insertApp("running", diskId, Some(project1))
-          _ <- insertApp("deleted", diskId, Some(project1), status = "DELETED")
+          runningId <- insertGcpApp(diskId, "RUNNING")
+          startingId <- insertGcpApp(diskId, "STARTING")
+          stoppedId <- insertGcpApp(diskId, "STOPPED")
+          _ <- List("DELETED", "ERROR", "PRECREATING", "PROVISIONING").traverse(insertGcpApp(diskId, _))
           // Created by a Leo version that does not write the cloud context yet.
           _ <- insertApp("no-context", diskId, None)
           apps <- dbReader.getGceGalaxyAppsToDeleteCandidate.compile.toList
-        } yield apps shouldBe List(GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone))
+        } yield apps should contain theSameElementsAs List(
+          GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(startingId, "starting", GoogleProject("project1"), disk.zone),
+          GceGalaxyApp(stoppedId, "stopped", GoogleProject("project1"), disk.zone)
+        )
       }
       res.unsafeRunSync()
     }

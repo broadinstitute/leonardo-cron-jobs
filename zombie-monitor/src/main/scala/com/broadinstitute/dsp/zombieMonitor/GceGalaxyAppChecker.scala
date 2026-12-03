@@ -10,7 +10,8 @@ import org.broadinstitute.dsde.workbench.util2.InstanceName
 import org.typelevel.log4cats.Logger
 
 /**
- * Checks running GCE Galaxy apps in Leo's DB against their GCE VM in GCP.
+ * Checks GCE Galaxy apps in Leo's DB that are not deleted, in error or being created against their
+ * GCE VM in GCP.
  *
  * VM naming convention (from Leonardo's GalaxyVmInterpreter.installGalaxyVm): `galaxy-{appName}`
  *
