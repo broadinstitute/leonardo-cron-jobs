@@ -5,7 +5,6 @@ import cats.effect.Concurrent
 import cats.mtl.Ask
 import cats.syntax.all._
 import fs2.Stream
-import kotlin.NotImplementedError
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.typelevel.log4cats.Logger
 

@@ -5,7 +5,6 @@ import cats.Parallel
 import cats.effect.Concurrent
 import cats.mtl.Ask
 import cats.syntax.all._
-import kotlin.NotImplementedError
 import org.broadinstitute.dsde.workbench.google2.DiskName
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.typelevel.log4cats.Logger
