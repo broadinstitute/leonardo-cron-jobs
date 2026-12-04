@@ -24,6 +24,7 @@ import java.util.{Calendar, GregorianCalendar}
 final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOChecker {
   implicit val databaseConfig: DatabaseConfig = ConfigSpec.config.database
   implicit val transactor: Transactor[IO] = yoloTransactor
+  val project1: CloudContext = CloudContext.Gcp(GoogleProject("project1"))
 
   it should "build activeDisksQuery properly" taggedAs DbTest in {
     check(DbReader.activeDisksQuery)
@@ -112,24 +113,19 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
   }
 
   it should "return Galaxy apps that have a cloud context and are not deleted, in error or being created" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
-        def insertGcpApp(nodepoolId: Long, diskId: Long, status: String): IO[Long] =
-          for {
-            id <- insertApp(nodepoolId, status.toLowerCase, diskId, status = status)
-            _ <- setAppCloudContext(id, "GCP", "project1")
-          } yield id
+        def insertGcpApp(diskId: Long, status: String): IO[Long] =
+          insertApp(status.toLowerCase, diskId, Some(project1), status = status)
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster)
-          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          runningId <- insertGcpApp(nodepoolId, diskId, "RUNNING")
-          startingId <- insertGcpApp(nodepoolId, diskId, "STARTING")
-          stoppedId <- insertGcpApp(nodepoolId, diskId, "STOPPED")
-          _ <- List("DELETED", "ERROR", "PRECREATING", "PROVISIONING").traverse(insertGcpApp(nodepoolId, diskId, _))
+          runningId <- insertGcpApp(diskId, "RUNNING")
+          startingId <- insertGcpApp(diskId, "STARTING")
+          stoppedId <- insertGcpApp(diskId, "STOPPED")
+          _ <- List("DELETED", "ERROR", "PRECREATING", "PROVISIONING").traverse(insertGcpApp(diskId, _))
           // Created by a Leo version that does not write the cloud context yet.
-          _ <- insertApp(nodepoolId, "no-context", diskId)
+          _ <- insertApp("no-context", diskId, None)
           apps <- dbReader.getGceGalaxyAppsToDeleteCandidate.compile.toList
         } yield apps should contain theSameElementsAs List(
           GceGalaxyApp(runningId, "running", GoogleProject("project1"), disk.zone),
@@ -142,14 +138,12 @@ final class DbReaderSpec extends AnyFlatSpec with CronJobsTestSuite with IOCheck
   }
 
   it should "mark a Galaxy app deleted, detach its disk and close its usage record" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster)
-          nodepoolId <- insertNodepool(clusterId, "nodepool1", false)
-          appId <- insertApp(nodepoolId, "app1", diskId)
+          appId <- insertApp("app1", diskId, Some(project1))
           _ <- insertAppUsage(appId)
           _ <- dbReader.markGalaxyAppDeleted(appId)
           status <- getAppStatus(appId)

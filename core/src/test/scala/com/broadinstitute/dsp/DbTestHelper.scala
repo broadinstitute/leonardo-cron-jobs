@@ -46,22 +46,6 @@ object DbTestHelper {
   ): IO[Long] =
     insertDiskQuery(disk, status: String, destroyedDate).withUniqueGeneratedKeys[Long]("id").transact(xa)
 
-  def insertK8sCluster(cluster: KubernetesCluster, status: String = "RUNNING")(implicit
-    xa: Transactor[IO]
-  ): IO[Long] =
-    sql"""INSERT INTO KUBERNETES_CLUSTER
-         (cloudContext, clusterName, location, status, creator, createdDate, destroyedDate, dateAccessed, loadBalancerIp, networkName, subNetworkName, subNetworkIpRange, region, apiServerIp, ingressChart)
-         VALUES (${cluster.cloudContext.asString}, ${cluster.clusterName}, ${cluster.location}, ${status}, "fake@broadinstitute.org", now(), now(), now(), "0.0.0.1", "network", "subnetwork", "0.0.0.1/20", ${regionName}, "35.202.56.6", "stable/nginx-ingress-1.41.3")
-         """.update.withUniqueGeneratedKeys[Long]("id").transact(xa)
-
-  def insertNodepool(clusterId: Long, nodepoolName: String, isDefault: Boolean, status: String = "RUNNING")(implicit
-    xa: Transactor[IO]
-  ): IO[Long] =
-    sql"""INSERT INTO NODEPOOL
-         (clusterId, nodepoolName, status, creator, createdDate, destroyedDate, machineType, numNodes, autoScalingMin, autoScalingMax, isDefault)
-         VALUES (${clusterId}, ${nodepoolName}, ${status}, "fake@broadinstitute.org", now(), now(), "n1-standard-1", 1, 0, 1, ${isDefault})
-         """.update.withUniqueGeneratedKeys[Long]("id").transact(xa)
-
   def insertRuntime(runtime: Runtime,
                     runtimeConfigId: Long,
                     createdDate: Instant = Instant.now(),
@@ -139,25 +123,22 @@ object DbTestHelper {
          """.update.withUniqueGeneratedKeys[Long]("id").transact(xa)
   }
 
-  def insertApp(nodepoolId: Long,
-                appName: String,
+  def insertApp(appName: String,
                 diskId: Long,
+                cloudContext: Option[CloudContext],
                 status: String = "RUNNING",
                 createdDate: Instant = Instant.now(),
                 destroyedDate: Instant = Instant.now()
   )(implicit
     xa: Transactor[IO]
-  ): IO[Long] =
+  ): IO[Long] = {
+    val cloudProvider = cloudContext.map(_.cloudProvider)
+    val cloudContextInSql = cloudContext.map(_.asString)
     sql"""INSERT INTO APP
-         (nodepoolId, appType, appName, status, samResourceId, creator, createdDate, destroyedDate, dateAccessed, namespace, diskId, customEnvironmentVariables, googleServiceAccount, kubernetesServiceAccount, chart, `release`)
-         VALUES (${nodepoolId}, "GALAXY", ${appName}, ${status}, "samId", "fake@broadinstitute.org", ${createdDate}, ${destroyedDate}, now(), ${appName + "-ns"}, ${diskId}, "", "gsa", "ksa", "chart1", "release1")
+         (appType, appName, status, samResourceId, creator, createdDate, destroyedDate, dateAccessed, namespace, diskId, customEnvironmentVariables, googleServiceAccount, kubernetesServiceAccount, chart, `release`, cloudProvider, cloudContext, machineType)
+         VALUES ("GALAXY", ${appName}, ${status}, "samId", "fake@broadinstitute.org", ${createdDate}, ${destroyedDate}, now(), ${appName + "-ns"}, ${diskId}, "", "gsa", "ksa", "chart1", "release1", ${cloudProvider}, ${cloudContextInSql}, "n1-standard-4")
          """.update.withUniqueGeneratedKeys[Long]("id").transact(xa)
-
-  def setAppCloudContext(appId: Long, cloudProvider: String, cloudContext: String)(implicit
-    xa: Transactor[IO]
-  ): IO[Int] =
-    sql"""UPDATE APP SET cloudProvider = ${cloudProvider}, cloudContext = ${cloudContext} WHERE id = ${appId}""".update.run
-      .transact(xa)
+  }
 
   def getAppDiskId(id: Long)(implicit xa: Transactor[IO]): IO[Option[Long]] =
     sql"""
@@ -174,16 +155,6 @@ object DbTestHelper {
   def getDiskStatus(diskId: Long)(implicit xa: Transactor[IO]): IO[String] =
     sql"""
          SELECT status FROM PERSISTENT_DISK where id = ${diskId}
-         """.query[String].unique.transact(xa)
-
-  def getK8sClusterStatus(id: Long)(implicit xa: Transactor[IO]): IO[String] =
-    sql"""
-         SELECT status FROM KUBERNETES_CLUSTER where id = ${id}
-         """.query[String].unique.transact(xa)
-
-  def getNodepoolStatus(id: Long)(implicit xa: Transactor[IO]): IO[String] =
-    sql"""
-         SELECT status FROM NODEPOOL where id = ${id}
          """.query[String].unique.transact(xa)
 
   def getAppUsageStopTime(appId: Long)(implicit xa: Transactor[IO]): IO[Instant] =
@@ -211,34 +182,16 @@ object DbTestHelper {
          SELECT errorCode, errorMessage FROM CLUSTER_ERROR where clusterId = ${runtimeId}
          """.query[RuntimeError].unique.transact(xa)
 
-  def getK8sClusterName(id: Long)(implicit xa: Transactor[IO]): IO[String] =
-    sql"""
-         SELECT clusterName FROM KUBERNETES_CLUSTER where id = ${id}
-         """.query[String].unique.transact(xa)
-
   def getPdIdFromRuntimeConfig(id: Long)(implicit xa: Transactor[IO]): IO[Option[Long]] =
     sql"""
          SELECT persistentDiskId FROM RUNTIME_CONFIG where id = ${id}
          """.query[Option[Long]].unique.transact(xa)
 
-  def getPdIdFromK8sCluster(id: Long)(implicit xa: Transactor[IO]): IO[Option[Long]] =
-    sql"""
-         SELECT diskId FROM APP where id = ${id}
-         """.query[Option[Long]].unique.transact(xa)
-
-  def getNodepoolName(id: Long)(implicit xa: Transactor[IO]): IO[String] =
-    sql"""
-         SELECT nodepoolName FROM NODEPOOL where id = ${id}
-         """.query[String].unique.transact(xa)
-
   private def truncateTables(xa: Transactor[IO]): IO[Unit] = {
     val res = for {
       _ <- sql"Delete from APP_USAGE".update.run
       _ <- sql"Delete from APP".update.run
-      _ <- sql"Delete from NODEPOOL".update.run
       _ <- sql"Delete from PERSISTENT_DISK".update.run
-      _ <- sql"Delete from NODEPOOL".update.run
-      _ <- sql"Delete from KUBERNETES_CLUSTER".update.run
       _ <- sql"Delete from CLUSTER_ERROR".update.run
       _ <- sql"Delete from CLUSTER".update.run
       _ <- sql"Delete from RUNTIME_CONFIG".update.run

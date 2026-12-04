@@ -3,14 +3,7 @@ package janitor
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import com.broadinstitute.dsp.DbTestHelper.{
-  insertApp,
-  insertDisk,
-  insertK8sCluster,
-  insertNodepool,
-  isolatedDbTest,
-  yoloTransactor
-}
+import com.broadinstitute.dsp.DbTestHelper.{insertApp, insertDisk, isolatedDbTest, yoloTransactor}
 import com.broadinstitute.dsp.Generators._
 import doobie.Transactor
 import doobie.scalatest.IOChecker
@@ -34,25 +27,22 @@ class DbReaderGetAppStuckToReportSpec extends AnyFlatSpec with CronJobsTestSuite
   val gracePeriod_creating = 7200 // in seconds
 
   it should "detect for reporting: App in DELETING or CREATING status BEYOND grace period" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
 
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster, "RUNNING")
-          _ <- insertNodepool(clusterId, "default-np", true)
-          nodepoolId <- insertNodepool(clusterId, "np", false, "RUNNING")
-          appId_deleting <- insertApp(nodepoolId,
-                                      "app_deleting",
+          appId_deleting <- insertApp("app_deleting",
                                       diskId,
+                                      Some(disk.cloudContext),
                                       "DELETING",
                                       now.minusSeconds(gracePeriod_deleting + 100),
                                       now.minusSeconds(gracePeriod_deleting + 200)
           )
-          appId_creating <- insertApp(nodepoolId,
-                                      "app_creating",
+          appId_creating <- insertApp("app_creating",
                                       diskId,
+                                      Some(disk.cloudContext),
                                       "PROVISIONING",
                                       now.minusSeconds(gracePeriod_creating + 100),
                                       now.minusSeconds(gracePeriod_creating + 200)
@@ -66,25 +56,22 @@ class DbReaderGetAppStuckToReportSpec extends AnyFlatSpec with CronJobsTestSuite
   }
 
   it should "not detect for reporting: App in DELETING or CREATING status WITHIN grace period" taggedAs DbTest in {
-    forAll { (cluster: KubernetesCluster, disk: Disk) =>
+    forAll { (disk: Disk) =>
       val res = isolatedDbTest.use { _ =>
         val dbReader = DbReader.impl(transactor)
 
         for {
           diskId <- insertDisk(disk)
-          clusterId <- insertK8sCluster(cluster, "RUNNING")
-          _ <- insertNodepool(clusterId, "default-np", true)
-          nodepoolId <- insertNodepool(clusterId, "np", false, "RUNNING")
-          _ <- insertApp(nodepoolId,
-                         "app_deleting",
+          _ <- insertApp("app_deleting",
                          diskId,
+                         Some(disk.cloudContext),
                          "DELETING",
                          now.minusSeconds(gracePeriod_deleting - 100),
                          now.minusSeconds(gracePeriod_deleting + 200)
           )
-          _ <- insertApp(nodepoolId,
-                         "app_creating",
+          _ <- insertApp("app_creating",
                          diskId,
+                         Some(disk.cloudContext),
                          "PROVISIONING",
                          now.minusSeconds(gracePeriod_creating - 100),
                          now.minusSeconds(gracePeriod_creating + 200)
